@@ -3,12 +3,11 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const REPOSITORY = "hooyao/pi-copilot-provider";
-const publicPaths = new Set([".gitignore", "README.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "package.json", "package-lock.json",
+const publicPaths = new Set([".gitignore", "README.md", "AGENTS.md", "LICENSE", "package.json", "package-lock.json",
   "index.ts", "credits.ts", "core.mjs", "catalog.mjs", "config.mjs", "oauth.mjs", "scripts/model-sync.mjs", "scripts/ship-pr.mjs",
   "tests/core.test.mjs", "tests/catalog.test.mjs", "tests/maintenance.test.mjs", "tests/config.test.mjs", "tests/oauth.test.mjs",
   "tests/native.test.mjs", "tests/credits.test.mjs", "tests/pi-package.mjs", "tests/cli/README.md", "tests/cli/cli-smoke.mjs", "tests/cli/stub-fetch.mjs",
-  ".agents/skills/copilot-model-sync/SKILL.md", ".agents/skills/ship-pr/SKILL.md",
-  ".claude/skills/copilot-model-sync/SKILL.md", ".claude/skills/ship-pr/SKILL.md"]);
+  ".agents/skills/copilot-model-sync/SKILL.md", ".agents/skills/ship-pr/SKILL.md"]);
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const shaPattern = /^[a-f\d]{40}$/u;
 const copilotAuthors = new Set(["copilot", "copilot-pull-request-reviewer", "copilot-pull-request-reviewer[bot]"]);
@@ -38,7 +37,8 @@ export function checkLocal(run = createRunner()) {
   if (!shaPattern.test(head)) fail("Git HEAD is invalid.");
   const tracked = split(run("git", ["ls-files", "-z"]));
   const staged = split(run("git", ["diff", "--cached", "--name-only", "-z"]));
-  const unsafePaths = [...new Set([...tracked, ...staged].filter(path => !isPublicPath(path)))];
+  const deleted = new Set(split(run("git", ["diff", "--cached", "--name-only", "--diff-filter=D", "-z"])));
+  const unsafePaths = [...new Set([...tracked, ...staged.filter(path => !deleted.has(path))].filter(path => !isPublicPath(path)))];
   if (unsafePaths.length) fail(`Non-public paths are tracked or staged: ${unsafePaths.join(", ")}. Unstage/remove them from the commit without deleting local data.`);
   // Scan both committed and staged bytes: a worktree edit must not hide an indexed secret.
   for (const path of tracked) {
@@ -85,7 +85,7 @@ export function evaluatePr(pr, reviewData, acknowledgedReview) {
   if (unresolved) blockers.push(`unresolved-threads:${unresolved}`);
   if (positiveFinding) blockers.push("review-body-findings");
   if (bodyNeedsRead) blockers.push("read-review-body");
-  return { number: pr.number, url: pr.url, state: pr.state, head: pr.headRefOid, ci, unresolved,
+  return { number: pr.number, url: pr.url, state: pr.state, head: pr.headRefOid, base: pr.baseRefName, ci, unresolved,
     copilotReview: current?.databaseId ?? null, bodyNeedsRead, bodyFindings: positiveFinding,
     readyToMerge: blockers.length === 0, blockers, mergeCommit: pr.mergeCommit?.oid ?? null };
 }
@@ -116,9 +116,10 @@ export function mergePr(number, { execute = false, acknowledgedReview } = {}, ru
 }
 
 export function releasePr(number, version, { execute = false } = {}, run = createRunner()) {
+  if (number === undefined) fail("Release requires --pr for the exact merged PR commit; every code change must go through a PR.");
   if (!versionPattern.test(version ?? "")) fail("Supply --version X.Y.Z; no implicit version bump is performed.");
-  const local = checkLocal(run), status = number === undefined ? undefined : getPrStatus(number, run);
-  if (!local.clean || local.branch !== "main" || (status && (status.state !== "MERGED" || status.mergeCommit !== local.head))) fail("Release requires clean main; when --pr is given it must be the exact merged PR commit.");
+  const local = checkLocal(run), status = getPrStatus(number, run);
+  if (!local.clean || local.branch !== "main" || status.state !== "MERGED" || status.base !== "main" || status.mergeCommit !== local.head) fail("Release requires clean main at the exact merged PR commit targeting main.");
   if (local.version !== version) fail("Release version must match package.json on the merged commit. Bump it in the PR first.");
   const remoteMain = run("git", ["ls-remote", "origin", "refs/heads/main"]).trim().split(/\s/u)[0];
   if (remoteMain !== local.head) fail("Local main is not the current remote main. Pull with --ff-only and reassess the release commit.");
@@ -149,7 +150,7 @@ export function releasePr(number, version, { execute = false } = {}, run = creat
 
 export function main(args = process.argv.slice(2), run = createRunner()) {
   if (args.includes("--help")) {
-    console.log("Usage: node scripts/ship-pr.mjs [check | status --pr N | merge --pr N [--ack-review ID] [--execute] | release [--pr N] --version X.Y.Z [--execute]]\nDefault is local read-only check. Merge/release default to validation only. Omit --pr only for an explicitly approved direct-main release. No npm publishing.");
+    console.log("Usage: node scripts/ship-pr.mjs [check | status --pr N | merge --pr N [--ack-review ID] [--execute] | release --pr N --version X.Y.Z [--execute]]\nDefault is local read-only check. Every code change requires a PR. Merge/release default to validation only; release requires the exact merged PR commit. No npm publishing.");
     return;
   }
   const command = args[0] ?? "check", options = {};

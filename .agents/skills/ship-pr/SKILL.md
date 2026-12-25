@@ -13,6 +13,8 @@ package.json on the exact commit being released.
 ## Prepare an intended public change
 
 Read AGENTS.md, the worktree, package version, and public/package allowlists.
+Standard agents use AGENTS.md and the project-owned `.agents/skills/` entry
+points directly. Keep these as the only public development-agent support.
 Keep unrelated work intact and stage only intended paths explicitly. Credentials,
 local settings, prompts, sessions, logs, and captures never belong in the diff.
 Do not change git configuration, force-push, or sweep ignored files into a commit.
@@ -35,7 +37,9 @@ not stage, commit, push, or call GitHub. It is a bounded check, so inspect the
 actual public diff and package contents too. If a legitimate new public path is
 needed, update the explicit repository, package, and helper allowlists together.
 
-For the requested PR workflow, use a feature branch, commit only this change,
+Every code change must use a feature branch and a GitHub PR targeting main.
+Never push code changes directly to main or bypass the PR requirement for a
+release. Commit only this change,
 push it, and open a PR with the concrete problem, resulting behavior, and
 validation. Use `gh pr create --body-file <private-temporary-file>` for multiline
 bodies. Creating a PR, requesting review, replying to comments, merging, and
@@ -95,12 +99,9 @@ node scripts/ship-pr.mjs release --pr <N> --version <X.Y.Z> --execute
 The release requires clean main at the PR's exact merge commit, equal to remote
 main, with the requested committed package version. If main advanced, reassess
 the intended release rather than tagging an earlier commit or moving a tag.
-If the user explicitly approved a direct-main release instead of a PR, omit
-`--pr`; the same clean, tested, version-matching, remote-main checks apply:
-
-```powershell
-node scripts/ship-pr.mjs release --version <X.Y.Z> --execute
-```
+The `--pr` argument is mandatory. A direct-main release cannot bypass the PR
+requirement; prepare and merge the intended change through its authorized PR
+workflow first. Creating a PR does not authorize its merge or release.
 
 Execution runs the offline suite, rechecks main, creates an annotated `vX.Y.Z`
 tag only when absent, pushes only that tag, and creates a GitHub release with

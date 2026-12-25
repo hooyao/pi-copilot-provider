@@ -2,7 +2,8 @@
 
 This file is the project's constitution: durable architecture, contribution
 rules, and acceptance standards. Keep procedures in skills, usage in README.md,
-and change history in Git. CLAUDE.md imports this file; do not duplicate it.
+and change history in Git. Standard agents use this file and `.agents/skills/`
+directly; keep a single instruction source and a single set of skills.
 
 ## Product and boundaries
 
@@ -39,6 +40,9 @@ without revealing tokens, response bodies, or private account data.
 
 - Repository files, code, comments, and commits are English. Chat follows the
   user's language. Preserve unrelated work and stage only intended public paths.
+- Every code change must go through a feature branch and a GitHub pull request
+  targeting main. Never push code changes directly to main or bypass the PR
+  requirement for a release. Creating a PR does not authorize its merge.
 - Credentials, local settings, sessions, logs, and captures stay outside commits
   and packages. Keep the repository and package allowlists intentional.
 - Write tests from observable contracts, not implementation details. Include
@@ -48,9 +52,9 @@ without revealing tokens, response bodies, or private account data.
 - Run `npm test` for pure logic and `npm run test:cli` for real Pi acceptance
   with isolated synthetic transport. Protocol changes need coverage for each
   affected API, including tool execution and the echoed second turn.
-- Keep `.agents/skills/` and `.claude/skills/` entry points identical. Use
-  `copilot-model-sync` to reconcile model support and `ship-pr` to review and
-  release. Maintenance procedures must not become status entries in this file.
+- Keep project-owned skills only in `.agents/skills/`. Use `copilot-model-sync`
+  to reconcile model support and `ship-pr` to review and release. Maintenance
+  procedures must not become status entries in this file.
 - Release version equals package.json and the GitHub `vX.Y.Z` tag on the exact
-  merged main commit. Never move published tags or publish this private package
-  to npm. External publication requires explicit intent.
+  merged PR commit on main. Never move published tags or publish this private
+  package to npm. External publication requires explicit intent.

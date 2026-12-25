@@ -28,7 +28,7 @@ function pr(overrides = {}) {
 /** Fake git/gh assert command semantics and never call a real service. */
 function fakeCommands(overrides = {}) {
   const state = { head, remoteHead: head, branch: "main", version: "0.2.0", dirty: false,
-    tracked: ["package.json", "core.mjs"], staged: [], localTag: null, remoteTag: null, release: null,
+    tracked: ["package.json", "core.mjs"], staged: [], deleted: [], localTag: null, remoteTag: null, release: null,
     pr: pr(), review: reviewData(), ...overrides };
   const calls = [];
   const run = (command, args) => {
@@ -40,7 +40,8 @@ function fakeCommands(overrides = {}) {
       if (key === "rev-parse HEAD") return state.head;
       if (key === "ls-files -z") return state.tracked.join("\0") + "\0";
       if (key === "diff --cached --name-only -z") return state.staged.join("\0");
-      if (key.startsWith("diff --cached --name-only --diff-filter=D")) return "";
+      if (key === "diff --cached --name-only --diff-filter=D -z") return state.deleted.join("\0");
+      if (key.startsWith("diff --cached --name-only --diff-filter=D")) return state.deleted.includes(args.at(-1)) ? args.at(-1) : "";
       if (key === "show HEAD:package.json") return JSON.stringify({ version: state.version });
       if (key.startsWith("show :")) return state.indexedSecret ?? "public source";
       if (key === "branch --show-current") return state.branch;
@@ -71,6 +72,7 @@ function fakeCommands(overrides = {}) {
   };
   return { state, run, calls };
 }
+const mergedCommands = (overrides = {}) => fakeCommands({ pr: pr({ state: "MERGED", mergeCommit: { oid: head } }), ...overrides });
 const mutations = calls => calls.filter(([command, args]) => command === "git" && ["push", "tag"].includes(args[0]) && args[1] !== "--list" || command === "gh" && ["merge", "create", "edit"].includes(args[1]));
 
 test("catalog comparison distinguishes exact IDs, protocols, hidden selection and cache absence", () => {
@@ -137,8 +139,44 @@ test("local check is read-only and refuses private paths and credential-like ind
   assert.ok(containsSecret(secret));
   assert.ok(containsSecret("-----BEGIN " + "PRIVATE KEY-----"));
   assert.ok(!containsSecret("gho_OFFLINE_DUMMY"));
-  assert.ok(isPublicPath(".claude/skills/ship-pr/SKILL.md"));
-  assert.ok(!isPublicPath(".claude/settings.local.json"));
+});
+
+test("only standard agent instructions and the two intended skills are public", () => {
+  // Contract: standard agent entry points stay public; retired development-agent
+  // files and every unrecognized skill or local setting must be refused.
+  for (const path of ["AGENTS.md", ".agents/skills/copilot-model-sync/SKILL.md", ".agents/skills/ship-pr/SKILL.md"]) {
+    assert.ok(isPublicPath(path), path);
+    assert.equal(checkLocal(fakeCommands({ tracked: [path] }).run).head, head);
+  }
+  for (const path of ["CLAUDE.md", ".claude/skills/copilot-model-sync/SKILL.md", ".claude/skills/ship-pr/SKILL.md",
+    ".claude/settings.local.json", ".agents/settings.json", ".agents/skills/unknown/SKILL.md",
+    ".agents/skills/ship-pr/settings.json"]) {
+    assert.ok(!isPublicPath(path), path);
+    assert.throws(() => checkLocal(fakeCommands({ tracked: [path] }).run), /Non-public/u, path);
+    assert.throws(() => checkLocal(fakeCommands({ staged: [path] }).run), /Non-public/u, path);
+  }
+});
+
+test("repository ignore rules expose standard entry points and keep unknown files and settings private", () => {
+  const publicPaths = ["AGENTS.md", ".agents/skills/copilot-model-sync/SKILL.md", ".agents/skills/ship-pr/SKILL.md"];
+  const privatePaths = ["CLAUDE.md", ".claude/skills/copilot-model-sync/SKILL.md", ".claude/skills/ship-pr/SKILL.md",
+    ".claude/settings.local.json", ".agents/settings.json", ".agents/skills/unknown/SKILL.md",
+    ".agents/skills/ship-pr/settings.json", ".agents/skills/ship-pr/unknown.md", "unknown.md"];
+  const ignored = execFileSync("git", ["check-ignore", "--no-index", "--stdin"], {
+    cwd: new URL("../", import.meta.url), encoding: "utf8", input: [...publicPaths, ...privatePaths].join("\n") + "\n",
+  }).trim().split(/\r?\n/u);
+  assert.deepEqual(ignored, privatePaths);
+});
+
+test("local public-path check permits retiring files only as staged deletions", () => {
+  // Contract: removing a retired file from the index is safe; adding or editing
+  // the same non-public file must still block the public commit.
+  for (const path of ["CLAUDE.md", ".claude/skills/copilot-model-sync/SKILL.md", ".claude/skills/ship-pr/SKILL.md"]) {
+    const deleted = fakeCommands({ staged: [path], deleted: [path] });
+    assert.equal(checkLocal(deleted.run).head, head);
+    assert.deepEqual(mutations(deleted.calls), []);
+    assert.throws(() => checkLocal(fakeCommands({ staged: [path] }).run), /Non-public/u, path);
+  }
 });
 
 test("only a current-head completed Copilot review can permit merge", () => {
@@ -201,27 +239,46 @@ test("merge dry run makes no mutation; executing rechecks and pins the reviewed 
   assert.deepEqual(mutations(localRace.calls), []);
 });
 
-test("direct-main release defaults to validation and requires version and exact remote main", () => {
-  const fake = fakeCommands();
-  assert.equal(releasePr(undefined, "0.2.0", {}, fake.run).execute, false);
+test("release without a PR fails before any repository or network action", () => {
+  // Contract: every code change goes through a PR, so no missing-PR release
+  // may validate or publish directly from main, even with explicit execution.
+  for (const execute of [false, true]) {
+    const fake = mergedCommands();
+    assert.throws(() => releasePr(undefined, "0.2.0", { execute }, fake.run), /requires --pr/u);
+    assert.deepEqual(fake.calls, []);
+  }
+  assert.throws(() => execFileSync(process.execPath, ["scripts/ship-pr.mjs", "release", "--version", "0.2.0", "--execute"], {
+    cwd: new URL("../", import.meta.url), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  }), error => {
+    assert.equal(error.status, 1);
+    assert.equal(error.stdout, "");
+    assert.match(error.stderr, /requires --pr/u);
+    return true;
+  });
+});
+
+test("merged PR release defaults to validation and requires version and exact remote main", () => {
+  const fake = mergedCommands();
+  assert.equal(releasePr(3, "0.2.0", {}, fake.run).execute, false);
   assert.deepEqual(mutations(fake.calls), []);
   for (const overrides of [{ dirty: true }, { branch: "feature" }, { remoteHead: other }, { version: "0.1.0" }]) {
-    const invalid = fakeCommands(overrides);
-    assert.throws(() => releasePr(undefined, "0.2.0", { execute: true }, invalid.run));
+    const invalid = mergedCommands(overrides);
+    assert.throws(() => releasePr(3, "0.2.0", { execute: true }, invalid.run));
     assert.deepEqual(mutations(invalid.calls), []);
   }
-  assert.throws(() => releasePr(undefined, "0.2.0-beta", {}, fake.run), /X.Y.Z/u);
+  assert.throws(() => releasePr(3, "0.2.0-beta", {}, fake.run), /X.Y.Z/u);
 });
 
 test("PR release must point to the exact merged main commit", () => {
   assert.throws(() => releasePr(3, "0.2.0", {}, fakeCommands().run), /exact merged/u);
   assert.throws(() => releasePr(3, "0.2.0", {}, fakeCommands({ pr: pr({ state: "MERGED", mergeCommit: { oid: other } }) }).run), /exact merged/u);
+  assert.throws(() => releasePr(3, "0.2.0", {}, mergedCommands({ pr: pr({ state: "MERGED", baseRefName: "other", mergeCommit: { oid: head } }) }).run), /exact merged/u);
   assert.equal(releasePr(3, "0.2.0", {}, fakeCommands({ pr: pr({ state: "MERGED", mergeCommit: { oid: head } }) }).run).head, head);
 });
 
 test("release execution creates an exact immutable tag and verifies the GitHub tag", () => {
-  const fake = fakeCommands();
-  const released = releasePr(undefined, "0.2.0", { execute: true }, fake.run);
+  const fake = mergedCommands();
+  const released = releasePr(3, "0.2.0", { execute: true }, fake.run);
   assert.equal(fake.state.localTag, head); assert.equal(fake.state.remoteTag, head);
   assert.equal(released.tag, "v0.2.0"); assert.equal(released.url, "https://example.test/release");
   const create = fake.calls.find(([command, args]) => command === "gh" && args[1] === "create");
@@ -230,21 +287,21 @@ test("release execution creates an exact immutable tag and verifies the GitHub t
 });
 
 test("release safely resumes an existing matching tag, draft, or public release", () => {
-  const tagged = fakeCommands({ remoteTag: head });
-  releasePr(undefined, "0.2.0", { execute: true }, tagged.run);
+  const tagged = mergedCommands({ remoteTag: head });
+  releasePr(3, "0.2.0", { execute: true }, tagged.run);
   assert.ok(!mutations(tagged.calls).some(([command]) => command === "git"));
-  const draft = fakeCommands({ remoteTag: head, release: { tagName: "v0.2.0", isDraft: true, url: "https://example.test/release" } });
-  releasePr(undefined, "0.2.0", { execute: true }, draft.run);
+  const draft = mergedCommands({ remoteTag: head, release: { tagName: "v0.2.0", isDraft: true, url: "https://example.test/release" } });
+  releasePr(3, "0.2.0", { execute: true }, draft.run);
   assert.ok(draft.calls.some(([command, args]) => command === "gh" && args[1] === "edit"));
-  const complete = fakeCommands({ remoteTag: head, release: { tagName: "v0.2.0", isDraft: false, url: "https://example.test/release" } });
-  assert.equal(releasePr(undefined, "0.2.0", { execute: true }, complete.run).existing, true);
+  const complete = mergedCommands({ remoteTag: head, release: { tagName: "v0.2.0", isDraft: false, url: "https://example.test/release" } });
+  assert.equal(releasePr(3, "0.2.0", { execute: true }, complete.run).existing, true);
   assert.deepEqual(mutations(complete.calls), []);
 });
 
 test("conflicting tags, API outages and main changes during tests never publish", () => {
   for (const overrides of [{ remoteTag: other }, { localTag: other }, { releaseError: new Error("API unavailable") }, { onTests: state => { state.remoteHead = other; } }, { onTests: state => { state.branch = "feature"; } }]) {
-    const fake = fakeCommands(overrides);
-    assert.throws(() => releasePr(undefined, "0.2.0", { execute: true }, fake.run));
+    const fake = mergedCommands(overrides);
+    assert.throws(() => releasePr(3, "0.2.0", { execute: true }, fake.run));
     assert.deepEqual(mutations(fake.calls), []);
   }
 });
@@ -258,14 +315,28 @@ test("command failures distinguish a missing release from repository/auth 404 wi
   }
 });
 
-test("canonical instructions and skill mirrors remain exact and each helper command is discoverable", () => {
-  assert.equal(readFileSync(new URL("../CLAUDE.md", import.meta.url), "utf8").trim(), "@AGENTS.md");
-  for (const skill of ["copilot-model-sync", "ship-pr"]) {
-    assert.equal(readFileSync(new URL(`../.agents/skills/${skill}/SKILL.md`, import.meta.url), "utf8"),
-      readFileSync(new URL(`../.claude/skills/${skill}/SKILL.md`, import.meta.url), "utf8"));
-  }
-  for (const script of ["model-sync", "ship-pr"]) {
-    const help = execFileSync(process.execPath, [`scripts/${script}.mjs`, "--help"], { encoding: "utf8" });
+test("canonical standard instructions and skills are discoverable without retired agent files", () => {
+  const retired = execFileSync("git", ["ls-files", "-z", "--", "CLAUDE.md", ".claude"], {
+    cwd: new URL("../", import.meta.url), encoding: "utf8",
+  });
+  assert.equal(retired, "");
+  const instructions = readFileSync(new URL("../AGENTS.md", import.meta.url), "utf8");
+  assert.match(instructions, /\.agents\/skills\//u);
+  assert.match(instructions, /Every code change must go through a feature branch and a GitHub pull request/u);
+  assert.doesNotMatch(instructions, /CLAUDE\.md|\.claude\//iu);
+  for (const [skill, script] of [["copilot-model-sync", "model-sync"], ["ship-pr", "ship-pr"]]) {
+    const content = readFileSync(new URL(`../.agents/skills/${skill}/SKILL.md`, import.meta.url), "utf8");
+    assert.ok(content.startsWith(`---\nname: ${skill}\n`) || content.startsWith(`---\r\nname: ${skill}\r\n`));
+    assert.ok(content.includes(`scripts/${script}.mjs`));
+    assert.doesNotMatch(content, /CLAUDE\.md|\.claude\//iu);
+    const help = execFileSync(process.execPath, [`scripts/${script}.mjs`, "--help"], {
+      cwd: new URL("../", import.meta.url), encoding: "utf8",
+    });
     assert.match(help, /Usage:/u);
+    if (skill === "ship-pr") {
+      assert.match(content, /Every code change must use a feature branch and a GitHub PR targeting main/u);
+      assert.match(help, /release --pr N/u);
+      assert.doesNotMatch(help, /release \[--pr N\]/u);
+    }
   }
 });
