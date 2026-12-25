@@ -32,6 +32,51 @@ pi --provider pi-copilot-provider --model gpt-6.1-sol --print "Explain the files
 
 For a checkout loaded directly, add `-e ./index.ts` to the headless command.
 
+### Standalone authentication
+
+Pi 1.10's native `pi auth` commands return before loading extensions, including
+when `-e` is supplied. Use `/login` inside Pi or this package's independent
+authentication entry. It does not replace or intercept `pi`.
+
+From a local checkout:
+
+```powershell
+node ./auth.mjs login
+node ./auth.mjs check --json
+```
+
+After the user-wide Git install above, invoke the entry in Pi's installed checkout:
+
+```powershell
+$providerAuth = Join-Path $HOME '.pi/agent/git/github.com/hooyao/pi-copilot-provider/auth.mjs'
+node $providerAuth login --no-browser
+node $providerAuth check --json --no-refresh
+```
+
+On Linux or macOS:
+
+```sh
+node "$HOME/.pi/agent/git/github.com/hooyao/pi-copilot-provider/auth.mjs" login --no-browser
+```
+
+Adjust the checkout path for a custom Pi agent directory. Project-scoped Git
+installs are under `.pi/git/github.com/hooyao/pi-copilot-provider` in that project.
+Both commands accept `--agent-dir PATH`; otherwise they use
+`PI_CODING_AGENT_DIR` or `~/.pi/agent`, as the extension does. Pi's public installed
+package is discovered automatically; a custom package location can be supplied
+with `PI_COPILOT_TEST_PI_PACKAGE` pointing to its public `package.json`.
+
+`login` prints the public configuration path and GitHub device URL/user code,
+then waits for authorization. `--no-browser` leaves browser opening to you.
+Pi owns credential persistence, locking, and renewal; this command adds no
+credential store. `check` returns `ready`, `not_ready`, or `invalid` with exit
+codes 0, 1, or 2. `--json` prints only status, provider, auth type, and failure
+reason. Default checks renew near-expiry OAuth credentials through Pi;
+`--no-refresh` only checks whether credentials are configured, without renewal
+or a network request. Checks never request models or run inference, and do not
+establish account-specific model access. Credentials are never printed.
+This entry supports only this provider's login and check operations.
+
 Setup creates an empty **public settings file** only when it is missing:
 `<Pi agent directory>/pi-copilot-provider.json` (normally
 `~/.pi/agent/pi-copilot-provider.json`; `--agent-dir` or `PI_CODING_AGENT_DIR` changes
@@ -159,6 +204,7 @@ npm test
 
 Tests cover authoritative catalog discovery, login-bound caching, endpoint and
 thinking metadata, OAuth binding/rotation/cancellation/redaction, retries and waits,
+standalone login and status through Pi's native credential store,
 raw SSE completion, partial text/tool failures, and the actual installed Pi SDK's
 tool payload plus second-turn echo on all three chat APIs. The real CLI harness
 checks separate file-tool execution, retries, interrupted text/tool streams,

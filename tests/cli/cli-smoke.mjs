@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { findPiPackage } from "../pi-package.mjs";
+import { findPiPackage } from "../../pi-package.mjs";
 import { createHash } from "node:crypto";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -197,7 +197,8 @@ async function runRefreshRotation() {
   const secondAccess = "gho_OFFLINE_ROTATED_TWO";
   const secondRefresh = "ghr_OFFLINE_ROTATED_TWO";
   const agent = join(root, "refresh-agent");
-  const auth = { "pi-copilot-provider": { ...dummyAuth["pi-copilot-provider"], access: "gho_OFFLINE_NEAR_EXPIRED", refresh: initialRefresh, expires: Date.now() + (bootstrapRotation ? -1000 : 1000), refreshExpires: Date.now() + 86400000, oauthClientId: defaultClientId } };
+  // Stay within Pi's five-minute renewal window without racing CLI startup.
+  const auth = { "pi-copilot-provider": { ...dummyAuth["pi-copilot-provider"], access: "gho_OFFLINE_NEAR_EXPIRED", refresh: initialRefresh, expires: Date.now() + (bootstrapRotation ? -1000 : 60000), refreshExpires: Date.now() + 86400000, oauthClientId: defaultClientId } };
   const phases = [];
   const first = await runScenario("refresh-rotation", undefined, { phase: "refresh-first-renewal", agent, auth, useDefaultApp: true, expectedCatalogCount: bootstrapRotation ? 1 : 0, expectedRefreshCount: 1, transport: { defaultClientId, allowRefresh: true, expectedRefresh: initialRefresh, expectedAccess: firstAccess, rotatedAccess: firstAccess, rotatedRefresh: firstRefresh } });
   validate(first);

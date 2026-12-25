@@ -1,12 +1,11 @@
 import { readFileSync, existsSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseCatalog, createCatalog } from "../catalog.mjs";
 import { makeProvider } from "../core.mjs";
 import { createConfig } from "../config.mjs";
 import { createOAuth, DEFAULT_CLIENT_ID, PROVIDER_ID } from "../oauth.mjs";
-import { findPiPackage } from "../tests/pi-package.mjs";
+import { findPiPackage, loadPi } from "../pi-package.mjs";
 
 const fields = ["api", "contextWindow", "maxTokens", "reasoning", "thinkingLevelMap", "input", "inputLimits", "compat"];
 const validId = value => typeof value === "string" && /^[\w.-]{1,200}$/u.test(value);
@@ -70,14 +69,7 @@ function importEntry(require, packageName, subpath = ".") {
 }
 
 export async function installedPi(manifest = findPiPackage()) {
-  if (!manifest) throw new Error("Install the supported Pi peer packages, or set PI_COPILOT_TEST_PI_PACKAGE to its package.json.");
-  const root = dirname(manifest), metadata = JSON.parse(readFileSync(manifest, "utf8"));
-  const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u.exec(metadata.version);
-  if (!version || Number(version[1]) < 1 || Number(version[1]) === 1 && Number(version[2]) < 10) {
-    throw new Error("This helper requires Pi >=1.10.0.");
-  }
-  const agent = await import(pathToFileURL(join(root, metadata.main)).href);
-  const require = createRequire(manifest);
+  const { agent, require } = await loadPi(manifest);
   const ai = await import(importEntry(require, "@earendil-works/pi-ai"));
   const providers = await import(importEntry(require, "@earendil-works/pi-ai", "./providers/all"));
   return { agent, ai, native: providers.builtinProviders().find(provider => provider.id === "github-copilot") };

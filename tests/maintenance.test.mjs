@@ -174,7 +174,7 @@ test("only standard agent instructions and the two intended skills are public", 
 });
 
 test("repository ignore rules expose standard entry points and keep unknown files and settings private", () => {
-  const publicPaths = ["AGENTS.md", ".agents/skills/copilot-model-sync/SKILL.md", ".agents/skills/ship-pr/SKILL.md"];
+  const publicPaths = ["AGENTS.md", "auth.mjs", "pi-package.mjs", "tests/auth.test.mjs", ".agents/skills/copilot-model-sync/SKILL.md", ".agents/skills/ship-pr/SKILL.md"];
   const privatePaths = ["CLAUDE.md", ".claude/skills/copilot-model-sync/SKILL.md", ".claude/skills/ship-pr/SKILL.md",
     ".claude/settings.local.json", ".agents/settings.json", ".agents/skills/unknown/SKILL.md",
     ".agents/skills/ship-pr/settings.json", ".agents/skills/ship-pr/unknown.md", "unknown.md"];

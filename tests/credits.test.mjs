@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
-import { findPiPackage } from "./pi-package.mjs";
+import { findPiPackage } from "../pi-package.mjs";
 
 // Contract tests use the installed Pi layout functions and synthetic session data only.
 const piPackage = findPiPackage();
