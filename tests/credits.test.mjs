@@ -6,7 +6,7 @@ import { findPiPackage } from "./pi-package.mjs";
 
 // Contract tests use the installed Pi layout functions and synthetic session data only.
 const piPackage = findPiPackage();
-const enabled = { skip: !piPackage && "Install Pi 1.10.x or set PI_COPILOT_TEST_PI_PACKAGE to test its native footer." };
+const enabled = { skip: !piPackage && "Install Pi 1.10.0 or newer, or set PI_COPILOT_TEST_PI_PACKAGE to test its native footer." };
 let readCopilotUsage, formatCopilotUsage, collectUsage, renderCreditsFooter, installCreditsUi, visibleWidth;
 if (piPackage) {
   const requirePi = createRequire(piPackage);

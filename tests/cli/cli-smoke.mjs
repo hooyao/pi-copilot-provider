@@ -21,7 +21,7 @@ const selfTest = args.includes("--self-test");
 const installedPackage = findPiPackage();
 const selectedCli = option("--pi", process.env.PI_SMOKE_CLI ??
   (installedPackage && join(dirname(installedPackage), "dist/bundle/cli.js")));
-assert(selectedCli, "Install Pi 1.10.x or supply --pi with its JavaScript CLI entry path.");
+assert(selectedCli, "Install Pi 1.10.0 or newer, or supply --pi with its JavaScript CLI entry path.");
 const pi = resolve(selectedCli);
 let extension = resolve(option("--extension", join(repo, "index.ts")));
 const model = option("--model", "gpt-6.1-sol");

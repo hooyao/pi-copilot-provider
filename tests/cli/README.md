@@ -10,7 +10,7 @@ or installation are required.
 
 ## Run
 
-Requires Node 22.19+ and an installed Pi 1.10.x with its JavaScript CLI entry.
+Requires Node 22.19+ and an installed Pi 1.10.0 or newer with its JavaScript CLI entry.
 Local and conventional global package locations are detected automatically.
 For a custom location, set `PI_COPILOT_TEST_PI_PACKAGE` to Pi's package manifest
 or supply the CLI path with `--pi` or `PI_SMOKE_CLI`; do not point `--pi` at a

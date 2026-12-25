@@ -72,7 +72,10 @@ function importEntry(require, packageName, subpath = ".") {
 export async function installedPi(manifest = findPiPackage()) {
   if (!manifest) throw new Error("Install the supported Pi peer packages, or set PI_COPILOT_TEST_PI_PACKAGE to its package.json.");
   const root = dirname(manifest), metadata = JSON.parse(readFileSync(manifest, "utf8"));
-  if (!/^1\.10\./u.test(metadata.version)) throw new Error("This helper requires the supported Pi 1.10.x API.");
+  const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u.exec(metadata.version);
+  if (!version || Number(version[1]) < 1 || Number(version[1]) === 1 && Number(version[2]) < 10) {
+    throw new Error("This helper requires Pi >=1.10.0.");
+  }
   const agent = await import(pathToFileURL(join(root, metadata.main)).href);
   const require = createRequire(manifest);
   const ai = await import(importEntry(require, "@earendil-works/pi-ai"));

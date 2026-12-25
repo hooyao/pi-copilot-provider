@@ -1,10 +1,11 @@
 # pi-copilot-provider
 
-A standalone extension for **Pi 1.10.x** (`@earendil-works/pi-coding-agent`). It adds
+A standalone extension for **Pi 1.10.0 or newer** (`@earendil-works/pi-coding-agent`). It adds
 **pi-copilot-provider** with provider ID `pi-copilot-provider` beside the built-in
 `github-copilot` provider. It uses Copilot's authenticated model catalog and Pi's native transports,
 including tools, thinking levels, image input, token/cache usage, and model metadata.
 It does not require a running bridge or copy Pi's implementation.
+The peer dependencies retain 1.10.0 as the minimum and allow later minor and major releases.
 
 ## Use
 
@@ -67,7 +68,7 @@ the UI does not estimate credits or claim to know your remaining balance.
   The GitHub access token goes directly to `https://api.githubcopilot.com` with
   `Authorization: Bearer` and `Copilot-Integration-Id: copilot-developer-cli`.
   There is no `/copilot_internal/v2/token` exchange.
-- Pi's OAuth storage owns persistence and the refresh lock. Pi 1.10.x renews
+- Pi's OAuth storage owns persistence and the refresh lock. Pi renews
   tokens with less than five minutes left. Rotating refresh tokens and their
   expiry are stored; an omitted replacement removes the old refresh token.
   Renewal never requires a model-list request.
@@ -88,7 +89,7 @@ the UI does not estimate credits or claim to know your remaining balance.
 - Errors identify the failing stage and suggest app configuration, sign-in,
   model, subscription, or connection actions. OAuth response bodies and native
   exception text are never copied into user-facing errors. Terminal errors
-  avoid Pi 1.10.x's outer automatic retry classifier to prevent stacked retries.
+  avoid Pi's outer automatic retry classifier to prevent stacked retries.
 
 ## Limits
 
