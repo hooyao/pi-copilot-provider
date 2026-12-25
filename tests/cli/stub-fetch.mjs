@@ -97,7 +97,12 @@ const offlineFetch = async (input, init) => {
     throw new Error(`Offline Pi acceptance refused unexpected host ${url.hostname}`);
   }
   if (request.method === "GET" && /\/models\/?$/.test(url.pathname)) {
-    return Response.json({ data: [{ id: config.model, name: config.model, model_picker_enabled: true, capabilities: { type: "chat", family: "gpt", supports: { tool_calls: true, streaming: true }, limits: { max_context_window_tokens: 200000, max_output_tokens: 16384 } } }] });
+    const selected = { id: config.model, name: config.model, model_picker_enabled: !config.catalogHidden, supported_endpoints: ["/responses"], capabilities: { type: "chat", supports: { tool_calls: true, streaming: true, vision: true, reasoning_effort: ["low", "medium", "high", "xhigh", "max"] }, limits: { max_context_window_tokens: 1050000, max_output_tokens: 128000 } } };
+    // A visible model on another API exercises Pi's hidden-ID fallback. The
+    // provider must still dispatch the hidden ID using its exact Responses entry.
+    return Response.json({ data: config.catalogHidden ? [
+      { ...selected, id: "offline-picker-anchor", name: "Offline picker anchor", model_picker_enabled: true, supported_endpoints: ["/chat/completions"] }, selected,
+    ] : [selected] });
   }
   if (!inference) throw new Error(`Offline Pi acceptance refused unexpected request ${request.method} ${url.pathname}`);
   if (inferenceRequests > 12) throw new Error("Offline Pi acceptance detected an unbounded request loop");

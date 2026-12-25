@@ -146,6 +146,18 @@ export function makeProvider(native, createStream, deps = {}) {
   }
   function run(method, model, context, options = {}) {
     const stream = createStream();
+    if (deps.catalog) {
+      const known = deps.catalog.getAllModels().find(entry => entry.id === model.id);
+      if (!known) {
+        const error = emptyMessage(remapModel(model));
+        error.stopReason = "error";
+        error.errorMessage = "pi-copilot-provider model is absent from the current Copilot catalog. Refresh /model and choose an available model.";
+        stream.push({ type: "error", reason: "error", error }); stream.end(); return stream;
+      }
+      // Pi synthesizes picker-external CLI IDs. Use the backend's exact entry
+      // for hidden models too, retaining their endpoint and tool capabilities.
+      model = known;
+    }
     const customModel = remapModel(model);
     const mappedContext = { ...context, messages: context.messages.map(message => message.role === "assistant" && message.provider === PROVIDER_ID ? { ...message, provider: "github-copilot" } : message) };
     const limit = retryBudget(options);
@@ -260,8 +272,11 @@ export function makeProvider(native, createStream, deps = {}) {
   return {
     id: PROVIDER_ID, name: "pi-copilot-provider", baseUrl: CAPI_BASE_URL,
     auth: { oauth: deps.auth ?? createOAuth(deps.oauth) },
-    getModels: () => native.getModels().map(remapModel),
-    ...(native.getAllModels ? { getAllModels: () => native.getAllModels().map(remapModel) } : {}),
+    getModels: () => (deps.catalog?.getModels() ?? native.getModels()).map(remapModel),
+    getAllModels: () => (deps.catalog?.getAllModels() ?? native.getAllModels?.() ?? native.getModels()).map(remapModel),
+    ...(deps.catalog ? { refreshModels: context => deps.catalog.refreshModels(context),
+      filterModels: (models, credential) => deps.catalog.filterModels(models, credential),
+      filterAllModels: (models, credential) => deps.catalog.filterAllModels(models, credential) } : {}),
     stream: (model, context, options) => run("stream", model, context, options),
     streamSimple: (model, context, options) => run("streamSimple", model, context, options),
     ...(native.classify ? { classify } : {}),

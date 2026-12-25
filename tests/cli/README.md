@@ -30,7 +30,21 @@ node tests/cli/cli-smoke.mjs --pi $piCli
 ```
 
 `--scenario <name>` selects one case; the default is `all`. `--model <id>` selects
-a built-in Copilot model using OpenAI Responses (default `gpt-6.1-sol`).
+an exact Copilot ID using OpenAI Responses (default `gpt-6.1-sol`).
+Ordinary product cases seed a synthetic, login-bound catalog in the isolated Pi
+model store and use `--offline`; no bundled model registration is needed.
+`--catalog-online` instead starts without a cache and allows the intercepted
+`GET /models` response to establish the model before CLI selection. Socket
+blocking remains active. For the two required new IDs:
+
+```powershell
+node tests/cli/cli-smoke.mjs --scenario tool-task --model gpt-6.3-astra --catalog-online
+node tests/cli/cli-smoke.mjs --scenario tool-task --model mai-code-2.1 --catalog-online
+node tests/cli/cli-smoke.mjs --scenario tool-task --model gpt-5.6-luna-utility --catalog-online --catalog-hidden
+node tests/cli/cli-smoke.mjs --scenario tool-task --offline-flag-only
+node tests/cli/cli-smoke.mjs --scenario refresh-rotation --catalog-online
+```
+
 `--max-attempts <2..12>` sets the accepted total budget for the exhausted-retry
 case (default four). A case has a 30-second deadline and prints PASS or FAIL.
 Failures cause a nonzero harness exit. All evidence remains in the printed
@@ -50,6 +64,13 @@ include the original file-tool argument schemas.
 Every inference request must target `https://api.githubcopilot.com` directly,
 use the dummy custom OAuth access token as Bearer, and carry
 `Copilot-Integration-Id: copilot-developer-cli`.
+The startup catalog uses the same fixed origin and custom-app identity. Its
+synthetic response supplies an explicit endpoint and model capabilities, not a
+model inferred from a sibling ID.
+`--catalog-hidden` adds a visible Chat Completions model and makes the requested
+Responses model hidden. The real CLI falls back to a synthesized picker-external
+ID; the provider must resolve the exact hidden catalog entry and still execute
+the task on `/responses`. No ID suffix is stripped or mapped to another model.
 
 Before any output, a single 503 must recover with one retry and repeated 503s
 must stop within the finite total request budget. EOF and transport failures
@@ -72,6 +93,13 @@ client secret. The test checks Pi's persisted access/refresh values and both
 expiry times. Refresh captures redact credentials, and verdicts never print
 token values. Five negative verdict checks reject mismatched application/grant/
 refresh tokens, a client secret, and stale access-token reuse.
+With `--catalog-online`, credentials instead expire before bootstrap. The first
+startup must renew once, persist the pair and use the renewed access token for
+catalog discovery and inference. The next fresh process reuses both credentials
+and catalog; a third process renews once more and keeps the login-bound cache.
+`--offline-flag-only` supplies `--offline` without setting `PI_OFFLINE` in the
+child environment, so the real CLI must apply offline mode before loading the
+extension. Its catalog request count must remain zero.
 
 The self-test uses a disposable reference provider, drives the same real Pi
 file task, and confirms that altered Bearer identity, integration identity,

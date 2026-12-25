@@ -2,7 +2,7 @@
 
 A standalone extension for **Pi 1.10.x** (`@earendil-works/pi-coding-agent`). It adds
 **pi-copilot-provider** with provider ID `pi-copilot-provider` beside the built-in
-`github-copilot` provider. It uses Pi's installed model catalog and native transports,
+`github-copilot` provider. It uses Copilot's authenticated model catalog and Pi's native transports,
 including tools, thinking levels, image input, token/cache usage, and model metadata.
 It does not require a running bridge or copy Pi's implementation.
 
@@ -92,8 +92,38 @@ the UI does not estimate credits or claim to know your remaining balance.
 
 ## Limits
 
-The catalog stays the installed Pi catalog; a listed model may still be denied by
-your account or the custom-app integration. No account policy is changed.
+The model picker follows `GET https://api.githubcopilot.com/models` for your login.
+It includes picker-visible streaming chat models with an explicitly returned
+HTTP endpoint supported by Pi (Responses, Chat Completions or Anthropic Messages).
+New IDs such as `gpt-6.3-astra` and `mai-code-2.1` use that returned endpoint,
+context/output limits, vision flag and supported thinking levels. The provider
+does not infer compatibility from a model's name or add sibling IDs. Pi's native
+tools and extension tools, including subagent tools when installed, use the same
+transport; no separate agent execution is implemented by this provider.
+
+The live catalog replaces Pi's bundled availability; stale bundled IDs are not
+added to it. Hidden endpoint-backed chat models are retained in Pi's all-model
+catalog. Models without a supported endpoint, image-generation models and
+embedding models are excluded. Model availability does not guarantee your account
+will accept inference. No account policy is changed.
+For an explicit hidden model, pass the bare exact ID with `--model` and a separate
+`--thinking` argument. Pi can synthesize picker-external CLI metadata; this
+provider re-resolves the exact full-catalog entry before dispatch. Unknown IDs
+and literal IDs containing thinking suffixes are rejected before inference.
+
+Startup loads the catalog through Pi's public model runtime before initial model
+selection. Pi's `models-store.json` stores the last successful catalog, bound to
+the OAuth app, issuer, endpoint and login by a one-way identifier. A new login or
+app cannot reuse another login's catalog. The identifier survives token rotation
+for new logins; older credentials safely require discovery after rotation.
+Checks within five minutes reuse the matching cache. `--offline` / `PI_OFFLINE`
+restore only a matching cached catalog without requesting models. A failed
+refresh warns and keeps a matching cache; without one, the picker stays empty.
+Reconnect and open `/model` to refresh. OAuth renewal does not request the catalog.
+New model dollar rates absent from Pi are unknown; zero-valued schema placeholders
+do not establish free usage. The footer shows their cost estimate as unavailable
+and continues displaying backend-reported Copilot credits.
+
 HTTP authorization rejection requires `/login`; the provider cannot safely persist
 a forced rotation through the native streaming interface. It never rotates an
 ephemeral token on a CAPI rejection. A failed/ambiguous refresh is submitted at
@@ -126,7 +156,8 @@ $env:PI_COPILOT_TEST_PI_PACKAGE = Join-Path (npm root -g) '@earendil-works/pi-co
 npm test
 ```
 
-Tests cover OAuth binding/rotation/cancellation/redaction, retries and waits,
+Tests cover authoritative catalog discovery, login-bound caching, endpoint and
+thinking metadata, OAuth binding/rotation/cancellation/redaction, retries and waits,
 raw SSE completion, partial text/tool failures, and the actual installed Pi SDK's
 tool payload plus second-turn echo on all three chat APIs. The real CLI harness
 checks separate file-tool execution, retries, interrupted text/tool streams,

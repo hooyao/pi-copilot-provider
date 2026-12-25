@@ -22,6 +22,23 @@ function native(produce) {
 }
 const provider = (produce, deps = {}) => makeProvider(native(produce), () => new Sink(), { sleep: async () => {}, ...deps });
 const from = events => ({ async *[Symbol.asyncIterator]() { yield* events; } });
+test("explicit hidden IDs dispatch their exact catalog capabilities, and unknown or literal suffixed IDs never reach upstream", async () => {
+  // Contract: Pi may synthesize metadata for an ID outside its picker. The
+  // backend's known exact entry must still own the dispatch API and capabilities.
+  let captured, calls = 0;
+  const hidden = { ...model, id: "hidden-fixture", api: "openai-responses", contextWindow: 123456, maxTokens: 4321, compat: { supportsStrictMode: false } };
+  const p = provider((m) => { calls++; captured = m; const out = { ...message(), model: m.id, api: m.api, stopReason: "stop" };
+    return from([{ type: "done", reason: "stop", message: out }]);
+  }, { catalog: { getModels: () => [], getAllModels: () => [hidden] } });
+  await collect(p.streamSimple({ ...model, id: hidden.id }, { messages: [] }, { apiKey: "gho_OFFLINE_DUMMY" }));
+  assert.equal(captured.id, hidden.id); assert.equal(captured.api, "openai-responses");
+  assert.equal(captured.contextWindow, 123456); assert.equal(captured.maxTokens, 4321); assert.deepEqual(captured.compat, hidden.compat);
+  for (const id of ["unreturned-fixture", "hidden-fixture:off"]) {
+    const events = await collect(p.streamSimple({ ...model, id }, { messages: [] }, { apiKey: "gho_OFFLINE_DUMMY" }));
+    assert.equal(events.at(-1).type, "error"); assert.match(events.at(-1).error.errorMessage, /catalog/u);
+  }
+  assert.equal(calls, 1, "unknown IDs must not be sent or silently mapped to another model");
+});
 test("catalog capabilities stay intact and transcript identity is remapped without mutation", async () => {
   let captured;
   const p = provider((m, c, o) => { captured = { m, c, o }; const out = message([{ type: "toolCall", id: "call-2", name: "bash", arguments: { command: "pwd" } }]);

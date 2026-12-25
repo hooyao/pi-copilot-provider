@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 export const PROVIDER_ID = "pi-copilot-provider";
 export const DEFAULT_CLIENT_ID = "Ov23liJaRejZAdLHtik4";
@@ -123,7 +123,7 @@ export function createOAuth(deps = {}) {
         const body = await request("device-token exchange", TOKEN_URL, {
           client_id: clientId, device_code: device.device_code, grant_type: "urn:ietf:params:oauth:grant-type:device_code",
         }, signal);
-        if (body.access_token) return fromToken(body);
+        if (body.access_token) return { ...fromToken(body), catalogIdentity: randomUUID() };
         if (body.error === "authorization_pending") continue;
         if (body.error === "slow_down") { interval += 5000; continue; }
         throw oauthError("device-token exchange", body.error);
@@ -142,7 +142,7 @@ export function createOAuth(deps = {}) {
         client_id: clientId, grant_type: "refresh_token", refresh_token: credential.refresh,
       }, signal, true).then(body => {
         if (body.error) throw oauthError("refresh-token exchange", body.error);
-        return fromToken(body);
+        return { ...fromToken(body), ...(credential.catalogIdentity ? { catalogIdentity: credential.catalogIdentity } : {}) };
       });
       rotations.set(key, rotation);
       return rotation;

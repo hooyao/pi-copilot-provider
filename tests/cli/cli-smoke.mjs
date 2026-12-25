@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { findPiPackage } from "../pi-package.mjs";
+import { createHash } from "node:crypto";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../..");
@@ -29,7 +30,7 @@ assert(Number.isInteger(maxAttempts) && maxAttempts >= 2 && maxAttempts <= 12, "
 assert(existsSync(pi), `Installed Pi CLI not found: ${pi}. Supply --pi with its JavaScript entry path.`);
 const root = await mkdtemp(join(tmpdir(), "pi-copilot-provider-acceptance-"));
 const dummyToken = "gho_OFFLINE_DUMMY";
-const dummyAuth = { "pi-copilot-provider": { type: "oauth", access: dummyToken, refresh: "", expires: 4102444800000, oauthClientId: "Ov23liSD97ZYGfIEHAZE", issuer: "https://github.com", capiBaseUrl: "https://api.githubcopilot.com", credentialVersion: 1 } };
+const dummyAuth = { "pi-copilot-provider": { type: "oauth", access: dummyToken, refresh: "", expires: 4102444800000, oauthClientId: "Ov23liSD97ZYGfIEHAZE", issuer: "https://github.com", capiBaseUrl: "https://api.githubcopilot.com", credentialVersion: 1, catalogIdentity: "offline-synthetic-login" } };
 
 // Contract: real Pi must dispatch each complete tool exactly once, preserve its
 // native schemas and results, and show terminal failures without replaying any
@@ -49,6 +50,13 @@ function textOf(message) {
 function validate(run) {
   assert.equal(run.timedOut, false, `${run.scenario}: real Pi timed out`);
   assert(!run.requests.some(request => request.kind === "blocked-network"), "Pi attempted a real socket");
+  const catalogs = run.requests.filter(request => request.method === "GET" && request.url === "https://api.githubcopilot.com/models");
+  assert.equal(catalogs.length, run.expectedCatalogCount ?? (run.onlineCatalog ? 1 : 0), "Startup must discover once, or use only the cache in offline mode");
+  for (const request of catalogs) {
+    if (run.scenario === "refresh-rotation") assert(request.authorizationMatches, "Bootstrap catalog must use the persisted renewed access token");
+    else assert.equal(request.headers.authorization, `Bearer ${dummyToken}`);
+    assert.equal(request.headers["copilot-integration-id"], "copilot-developer-cli");
+  }
   const requests = run.requests.filter(request => request.kind === "inference");
   assert(requests.length > 0, "No inference request reached the offline transport");
   for (const request of requests) {
@@ -134,6 +142,7 @@ function validate(run) {
 }
 
 async function runScenario(scenario, mutation, fixture = {}) {
+  fixture = { onlineCatalog: !selfTest && args.includes("--catalog-online"), ...fixture };
   const directory = join(root, fixture.phase ?? `${scenario}${mutation ? `-${mutation}` : ""}`);
   const agent = fixture.agent ?? join(directory, "agent");
   const cwd = join(directory, "work");
@@ -143,16 +152,24 @@ async function runScenario(scenario, mutation, fixture = {}) {
   const expectedAnswer = "81\n16031\n";
   await writeFile(join(cwd, "numbers.txt"), numbers);
   if (!fixture.reuseAuth) await writeFile(join(agent, "auth.json"), JSON.stringify(fixture.auth ?? (selfTest ? { "pi-copilot-provider": { type: "api_key", key: dummyToken } } : dummyAuth)));
+  if (!selfTest && !fixture.onlineCatalog && !fixture.reuseAuth) {
+    const c = (fixture.auth ?? dummyAuth)["pi-copilot-provider"];
+    // A synthetic successful catalog cache makes --offline independent of the
+    // shipped model list. Its binding uses dummy login metadata only.
+    const etag = `pi-copilot-catalog-v1:${createHash("sha256").update(JSON.stringify([c.issuer, c.oauthClientId, c.capiBaseUrl, c.catalogIdentity ?? c.access])).digest("hex")}`;
+    const cached = { id: model, name: model, type: "chat", api: "openai-responses", provider: "pi-copilot-provider", baseUrl: "https://api.githubcopilot.com", contextWindow: 1050000, maxTokens: 128000, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, copilotPickerVisible: true };
+    await writeFile(join(agent, "models-store.json"), JSON.stringify({ "pi-copilot-provider": { models: [cached], checkedAt: Date.now(), etag } }));
+  }
   if (!fixture.useDefaultApp) await writeFile(join(agent, "pi-copilot-provider.json"), JSON.stringify({ appId: "Ov23liSD97ZYGfIEHAZE" }));
   // Keep Pi's own retry active: disabling it would hide replay bugs.
   await writeFile(join(agent, "settings.json"), JSON.stringify({ retry: { enabled: true, maxRetries: 3, baseDelayMs: 10, maxAgentDelayMs: 50, provider: { maxRetries: 0, maxRetryDelayMs: 50 } }, compaction: { enabled: false }, quietStartup: true, packages: [] }));
   const requestsPath = join(directory, "requests.jsonl");
   await writeFile(requestsPath, "");
   const configPath = join(directory, "fixture.json");
-  await writeFile(configPath, JSON.stringify({ scenario, mutation, model, sum: 81, expectedAnswer, requestsPath, ...fixture.transport }));
+  await writeFile(configPath, JSON.stringify({ scenario, mutation, model, catalogHidden: args.includes("--catalog-hidden"), sum: 81, expectedAnswer, requestsPath, ...fixture.transport }));
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP)$/i.test(name)));
-  const env = { ...inherited, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_CODING_AGENT_DIR: agent, PI_CODING_AGENT_SESSION_DIR: join(agent, "sessions"), PI_SMOKE_CONFIG: configPath, USERPROFILE: directory, HOME: directory, APPDATA: join(directory, "appdata"), LOCALAPPDATA: join(directory, "localappdata") };
-  const cliArgs = ["--import", pathToFileURL(join(here, "stub-fetch.mjs")).href, pi, "--no-extensions", "--extension", extension, "--provider", "pi-copilot-provider", "--model", model, "--tools", "read,write,edit", "--no-session", "--offline", "--no-skills", "--no-mcp", "--no-context-files", "--no-prompt-templates", "--no-themes", "--print", "--mode", "json", prompt];
+  const env = { ...inherited, ...(fixture.onlineCatalog || args.includes("--offline-flag-only") ? {} : { PI_OFFLINE: "1" }), PI_SKIP_VERSION_CHECK: "1", PI_CODING_AGENT_DIR: agent, PI_CODING_AGENT_SESSION_DIR: join(agent, "sessions"), PI_SMOKE_CONFIG: configPath, USERPROFILE: directory, HOME: directory, APPDATA: join(directory, "appdata"), LOCALAPPDATA: join(directory, "localappdata") };
+  const cliArgs = ["--import", pathToFileURL(join(here, "stub-fetch.mjs")).href, pi, "--no-extensions", "--extension", extension, "--provider", "pi-copilot-provider", "--model", model, "--tools", "read,write,edit", "--no-session", ...(fixture.onlineCatalog ? [] : ["--offline"]), "--no-skills", "--no-mcp", "--no-context-files", "--no-prompt-templates", "--no-themes", "--print", "--mode", "json", prompt];
   const child = spawn(process.execPath, cliArgs, { cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   let stdout = "", stderr = "", timedOut = false;
   child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
@@ -166,12 +183,13 @@ async function runScenario(scenario, mutation, fixture = {}) {
   await writeFile(join(directory, "stderr.txt"), stderr);
   let answer;
   try { answer = await readFile(join(cwd, "answer.txt"), "utf8"); } catch { /* absence is part of the verdict */ }
-  const run = { scenario, directory, exitCode, timedOut, stdout, stderr, events: parseJsonl(stdout), requests: parseJsonl(await readFile(requestsPath, "utf8")), answer, numbers, expectedAnswer, expectedRefreshCount: fixture.expectedRefreshCount, unsafeFileExists: existsSync(join(cwd, "should-never-exist.txt")) };
+  const run = { scenario, directory, exitCode, timedOut, onlineCatalog: fixture.onlineCatalog, expectedCatalogCount: fixture.expectedCatalogCount, stdout, stderr, events: parseJsonl(stdout), requests: parseJsonl(await readFile(requestsPath, "utf8")), answer, numbers, expectedAnswer, expectedRefreshCount: fixture.expectedRefreshCount, unsafeFileExists: existsSync(join(cwd, "should-never-exist.txt")) };
   await writeFile(join(directory, "manifest.json"), JSON.stringify({ scenario, pi, extension, model, exitCode, timedOut, requestsPath, stdoutPath: join(directory, "stdout.jsonl"), stderrPath: join(directory, "stderr.txt"), answerPath: join(cwd, "answer.txt"), expectedAnswer, outerRetries: run.events.filter(event => event.type === "auto_retry_start").length }, null, 2));
   return run;
 }
 
 async function runRefreshRotation() {
+  const bootstrapRotation = args.includes("--catalog-online");
   const defaultClientId = "Ov23liJaRejZAdLHtik4";
   const initialRefresh = "ghr_OFFLINE_INITIAL";
   const firstAccess = "gho_OFFLINE_ROTATED_ONE";
@@ -179,9 +197,9 @@ async function runRefreshRotation() {
   const secondAccess = "gho_OFFLINE_ROTATED_TWO";
   const secondRefresh = "ghr_OFFLINE_ROTATED_TWO";
   const agent = join(root, "refresh-agent");
-  const auth = { "pi-copilot-provider": { ...dummyAuth["pi-copilot-provider"], access: "gho_OFFLINE_NEAR_EXPIRED", refresh: initialRefresh, expires: Date.now() + 1000, refreshExpires: Date.now() + 86400000, oauthClientId: defaultClientId } };
+  const auth = { "pi-copilot-provider": { ...dummyAuth["pi-copilot-provider"], access: "gho_OFFLINE_NEAR_EXPIRED", refresh: initialRefresh, expires: Date.now() + (bootstrapRotation ? -1000 : 1000), refreshExpires: Date.now() + 86400000, oauthClientId: defaultClientId } };
   const phases = [];
-  const first = await runScenario("refresh-rotation", undefined, { phase: "refresh-first-renewal", agent, auth, useDefaultApp: true, expectedRefreshCount: 1, transport: { defaultClientId, allowRefresh: true, expectedRefresh: initialRefresh, expectedAccess: firstAccess, rotatedAccess: firstAccess, rotatedRefresh: firstRefresh } });
+  const first = await runScenario("refresh-rotation", undefined, { phase: "refresh-first-renewal", agent, auth, useDefaultApp: true, expectedCatalogCount: bootstrapRotation ? 1 : 0, expectedRefreshCount: 1, transport: { defaultClientId, allowRefresh: true, expectedRefresh: initialRefresh, expectedAccess: firstAccess, rotatedAccess: firstAccess, rotatedRefresh: firstRefresh } });
   validate(first);
   for (const property of ["clientIdMatches", "grantTypeMatches", "refreshMatches"]) {
     const invalid = structuredClone(first);
@@ -204,14 +222,14 @@ async function runRefreshRotation() {
   assert(persisted.oauthClientId === defaultClientId, "Pi lost the default application's credential binding");
   assert(persisted.expires > Date.now() + 1800000, "Pi did not persist the renewed access expiry");
   assert(persisted.refreshExpires > Date.now() + 86400000, "Pi did not persist the renewed refresh expiry");
-  const second = await runScenario("refresh-rotation", undefined, { phase: "refresh-fresh-process-reuse", agent, reuseAuth: true, useDefaultApp: true, expectedRefreshCount: 0, transport: { defaultClientId, allowRefresh: false, expectedAccess: firstAccess } });
+  const second = await runScenario("refresh-rotation", undefined, { phase: "refresh-fresh-process-reuse", agent, reuseAuth: true, useDefaultApp: true, expectedCatalogCount: 0, expectedRefreshCount: 0, transport: { defaultClientId, allowRefresh: false, expectedAccess: firstAccess } });
   validate(second);
   phases.push(second.directory);
   const reused = await readPersisted();
   assert(reused.access === firstAccess && reused.refresh === firstRefresh, "A fresh Pi process changed the rotated credential unexpectedly");
-  reused.expires = Date.now() + 1000;
+  reused.expires = Date.now() + (bootstrapRotation ? -1000 : 1000);
   await writeFile(join(agent, "auth.json"), JSON.stringify({ "pi-copilot-provider": reused }));
-  const third = await runScenario("refresh-rotation", undefined, { phase: "refresh-second-renewal", agent, reuseAuth: true, useDefaultApp: true, expectedRefreshCount: 1, transport: { defaultClientId, allowRefresh: true, expectedRefresh: firstRefresh, expectedAccess: secondAccess, rotatedAccess: secondAccess, rotatedRefresh: secondRefresh } });
+  const third = await runScenario("refresh-rotation", undefined, { phase: "refresh-second-renewal", agent, reuseAuth: true, useDefaultApp: true, expectedCatalogCount: 0, expectedRefreshCount: 1, transport: { defaultClientId, allowRefresh: true, expectedRefresh: firstRefresh, expectedAccess: secondAccess, rotatedAccess: secondAccess, rotatedRefresh: secondRefresh } });
   validate(third);
   phases.push(third.directory);
   const rotatedAgain = await readPersisted();

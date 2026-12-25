@@ -6,6 +6,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { makeProvider } from "../core.mjs";
 import { createRequire } from "node:module";
 import { findPiPackage } from "./pi-package.mjs";
+import { parseCatalog } from "../catalog.mjs";
 
 // Contract: actual installed Pi SDK decodes tools and text with native metadata,
 // and rejects truncation before the agent can dispatch partial calls.
@@ -44,12 +45,20 @@ function fixtures(api, tool = false) {
     { type: "response.completed", response: { id: "response-fixture", status: "completed", output: [item], usage: { input_tokens: 9, output_tokens: 4, total_tokens: 13 } } },
   ];
 }
-for (const api of ["openai-completions", "openai-responses", "anthropic-messages"]) {
-  test(`installed native ${api}: text, tool dispatch payload and second-turn echo`, enabled, async () => {
+const cases = ["openai-completions", "openai-responses", "anthropic-messages"].map(api => ({ api }));
+cases.push(...["gpt-6.3-astra", "mai-code-2.1", "gpt-5.6-sol-fast", "gpt-5.6-luna-utility"].map(id => ({ api: "openai-responses", id })));
+function selectModel(native, api, id) {
+  if (!id) return native.getModels().find(model => model.api === api);
+  return parseCatalog({ data: [{ id, name: id, model_picker_enabled: true, supported_endpoints: ["/responses"],
+    capabilities: { type: "chat", supports: { streaming: true, tool_calls: true, vision: true, reasoning_effort: ["low", "medium", "high", "xhigh", "max"] },
+      limits: { max_context_window_tokens: 1050000, max_output_tokens: 128000 } } }] }, native)[0];
+}
+for (const { api, id } of cases) {
+  test(`installed native ${id ?? api}: text, tool dispatch payload and second-turn echo`, enabled, async () => {
     const { githubCopilotProvider } = await load("@earendil-works/pi-ai/providers/github-copilot");
     const { createAssistantMessageEventStream } = await load("@earendil-works/pi-ai/utils/event-stream");
     const { normalizeContext } = await load("@earendil-works/pi-ai/utils/transcript");
-    const native = githubCopilotProvider(); const chosen = native.getModels().find(m => m.api === api);
+    const native = githubCopilotProvider(); const chosen = selectModel(native, api, id);
     assert.ok(chosen, "installed catalog contains requested API");
     const requests = [], callbacks = []; let turn = 0;
     const p = makeProvider(native, createAssistantMessageEventStream, { sleep: async () => {}, fetch: async (url, init) => {
@@ -72,12 +81,12 @@ for (const api of ["openai-completions", "openai-responses", "anthropic-messages
     assert.equal(requests[0].headers.get("authorization"), "Bearer gho_OFFLINE_DUMMY");
     assert.equal(requests[0].headers.get("copilot-integration-id"), "copilot-developer-cli");
   });
-  test(`installed native ${api}: partial tool EOF cannot execute or replay`, enabled, async () => {
+  test(`installed native ${id ?? api}: partial tool EOF cannot execute or replay`, enabled, async () => {
     const { githubCopilotProvider } = await load("@earendil-works/pi-ai/providers/github-copilot");
     const { createAssistantMessageEventStream } = await load("@earendil-works/pi-ai/utils/event-stream");
     const { normalizeContext } = await load("@earendil-works/pi-ai/utils/transcript");
     const { isRetryableAssistantError } = await load("@earendil-works/pi-ai/utils/retry");
-    const native = githubCopilotProvider(), chosen = native.getModels().find(m => m.api === api); let calls = 0;
+    const native = githubCopilotProvider(), chosen = selectModel(native, api, id); let calls = 0;
     const p = makeProvider(native, createAssistantMessageEventStream, { sleep: async () => {}, fetch: async () => {
       calls++; return sse(fixtures(api, true).slice(0, api === "openai-completions" ? 1 : 3));
     } });
