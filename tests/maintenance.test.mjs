@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compareCatalog, installedPi } from "../scripts/model-sync.mjs";
+import { findPiPackage, loadPi } from "../pi-package.mjs";
 import { checkLocal, evaluatePr, getPrStatus, mergePr, releasePr, isPublicPath, containsSecret, createRunner } from "../scripts/ship-pr.mjs";
 
 // Contract: inspection is credential-free with fixtures, reports exact endpoint
@@ -116,6 +117,36 @@ test("Pi peer ranges retain the verified minimum without an upper version limit"
   for (const name of ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent"]) {
     assert.equal(manifest.peerDependencies[name], ">=1.10.0");
   }
+});
+
+test("Pi discovery finds the default Windows user npm install independently of Node's directory", () => {
+  // Contract: a Program Files Node install can use the separate APPDATA npm
+  // package location without reading npm configuration or credentials.
+  const directory = mkdtempSync(join(tmpdir(), "pi-windows-npm-"));
+  try {
+    const appData = join(directory, "Roaming"), manifest = join(appData, "npm", "node_modules", "@earendil-works", "pi-coding-agent", "package.json");
+    mkdirSync(join(appData, "npm", "node_modules", "@earendil-works", "pi-coding-agent"), { recursive: true });
+    writeFileSync(manifest, JSON.stringify({ version: "1.10.0" }));
+    assert.equal(findPiPackage({ platform: "win32", env: { APPDATA: appData }, modulePaths: [], execPath: join(directory, "Program Files", "nodejs", "node.exe") }), manifest);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("Pi's public main accepts relative paths and rejects absolute paths or traversal", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pi-main-"));
+  try {
+    mkdirSync(join(directory, "dist"));
+    writeFileSync(join(directory, "index.mjs"), "export const fixture = true;\n");
+    writeFileSync(join(directory, "dist", "index.mjs"), "export const fixture = true;\n");
+    const manifest = join(directory, "package.json");
+    for (const main of ["index.mjs", "dist/index.mjs", "./dist/index.mjs"]) {
+      writeFileSync(manifest, JSON.stringify({ type: "module", version: "1.10.0", main }));
+      assert.equal((await loadPi(manifest)).agent.fixture, true, main);
+    }
+    for (const main of ["../index.mjs", "/index.mjs", "C:\\index.mjs", "file:///index.mjs", "dist/../index.mjs"]) {
+      writeFileSync(manifest, JSON.stringify({ type: "module", version: "1.10.0", main }));
+      await assert.rejects(loadPi(manifest), /public import entry/u, main);
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test("Pi peer loading accepts stable releases from the minimum onward through public import exports", async () => {

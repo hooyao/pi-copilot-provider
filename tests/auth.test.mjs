@@ -43,6 +43,27 @@ test("standalone help and unsupported commands do not load Pi or create settings
   }
 });
 
+test("local installation and settings failures provide safe guidance alongside JSON", async () => {
+  // Contract: callers must distinguish local setup from authorization failures
+  // without arbitrary metadata, settings, or exception text entering output.
+  for (const kind of ["missing", "unsupported", "configuration"]) {
+    const directory = mkdtempSync(join(tmpdir(), "pi-auth-setup-"));
+    const pi = join(directory, "package.json");
+    if (kind === "unsupported") writeFileSync(pi, JSON.stringify({ version: "1.9.0", main: "index.mjs", private: secret.access }));
+    if (kind === "configuration") writeFileSync(join(directory, "pi-copilot-provider.json"), JSON.stringify({ token: secret.access }));
+    const io = output();
+    assert.equal(await runAuthCli(["check", "--json", "--agent-dir", directory], { ...io, loadPi: () => loadPi(pi) }), 2);
+    const reason = kind === "missing" ? "pi_not_found" : kind === "unsupported" ? "pi_unsupported" : "configuration_invalid";
+    assert.deepEqual(JSON.parse(io.state.out), { status: "invalid", provider: PROVIDER_ID, reason });
+    assert.match(io.state.err, kind === "configuration" ? /appId|JSON/u : /Install Pi >=1\.10\.0/u);
+    noSecrets(io.state.out + io.state.err);
+    const login = output();
+    assert.equal(await runAuthCli(["login", "--no-browser", "--agent-dir", directory], { ...login, loadPi: () => loadPi(pi) }), 1);
+    assert.doesNotMatch(login.state.err, /GitHub availability/u, "Local setup must not be reported as a GitHub failure");
+    noSecrets(login.state.out + login.state.err);
+  }
+});
+
 test("standalone login persists through Pi's native store and fresh checks never print credentials", installed, async () => {
   // Contract: a clean device login must be discoverable by a fresh native Pi
   // runtime, and neither status output nor login instructions may expose tokens.

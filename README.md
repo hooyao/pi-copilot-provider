@@ -71,7 +71,10 @@ then waits for authorization. `--no-browser` leaves browser opening to you.
 Pi owns credential persistence, locking, and renewal; this command adds no
 credential store. `check` returns `ready`, `not_ready`, or `invalid` with exit
 codes 0, 1, or 2. `--json` prints only status, provider, auth type, and failure
-reason. Default checks renew near-expiry OAuth credentials through Pi;
+reason.
+Local installation or settings failures have distinct safe reason codes and
+recovery guidance on stderr, keeping JSON stdout machine-readable.
+Default checks renew near-expiry OAuth credentials through Pi;
 `--no-refresh` only checks whether credentials are configured, without renewal
 or a network request. Checks never request models or run inference, and do not
 establish account-specific model access. Credentials are never printed.
