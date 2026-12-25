@@ -3,7 +3,6 @@
 !/.gitignore
 !/README.md
 !/AGENTS.md
-!/CLAUDE.md
 !/scripts/
 /scripts/*
 !/scripts/model-sync.mjs
@@ -59,23 +58,14 @@
 **/.claude/
 # Only these project-owned skill entry points are public.
 !/.agents/
-!/.claude/
 /.agents/*
-/.claude/*
 !/.agents/skills/
-!/.claude/skills/
 /.agents/skills/*
-/.claude/skills/*
 !/.agents/skills/copilot-model-sync/
 !/.agents/skills/ship-pr/
-!/.claude/skills/copilot-model-sync/
-!/.claude/skills/ship-pr/
 /.agents/skills/*/*
-/.claude/skills/*/*
 !/.agents/skills/copilot-model-sync/SKILL.md
 !/.agents/skills/ship-pr/SKILL.md
-!/.claude/skills/copilot-model-sync/SKILL.md
-!/.claude/skills/ship-pr/SKILL.md
 **/node_modules/
 **/log/
 **/logs/
