@@ -1,2 +1,136 @@
 # pi-copilot-provider
-A standalone GitHub Copilot provider for Pi with custom OAuth app support, streaming recovery, and credit usage.
+
+A standalone extension for **Pi 1.10.x** (`@earendil-works/pi-coding-agent`). It adds
+**pi-copilot-provider** with provider ID `pi-copilot-provider` beside the built-in
+`github-copilot` provider. It uses Pi's installed model catalog and native transports,
+including tools, thinking levels, image input, token/cache usage, and model metadata.
+It does not require a running bridge or copy Pi's implementation.
+
+## Use
+
+Install the package with Pi, then restart Pi:
+
+```powershell
+pi install git:github.com/hooyao/pi-copilot-provider
+```
+
+For a local checkout, clone into `pi-copilot-provider` and load its entry:
+
+```powershell
+git clone https://github.com/hooyao/pi-copilot-provider.git
+Set-Location pi-copilot-provider
+pi -e ./index.ts
+```
+
+Run `/login`, select **pi-copilot-provider**, and complete GitHub's device
+authorization. Select a `pi-copilot-provider` model with `/model`, or start headless:
+
+```powershell
+pi --provider pi-copilot-provider --model gpt-6.1-sol --print "Explain the files in this project."
+```
+
+For a checkout loaded directly, add `-e ./index.ts` to the headless command.
+
+Setup creates an empty **public settings file** only when it is missing:
+`<Pi agent directory>/pi-copilot-provider.json` (normally
+`~/.pi/agent/pi-copilot-provider.json`; `--agent-dir` or `PI_CODING_AGENT_DIR` changes
+the directory). The login screen shows its **full absolute path beside the
+GitHub device code**. Existing contents are never overwritten.
+
+To use your own public OAuth app, enable **Device Flow** in its GitHub settings
+and edit that file:
+
+```json
+{ "appId": "YOUR_PUBLIC_OAUTH_APP_ID" }
+```
+
+`{}` uses the public **pi-copilot-provider** app,
+`Ov23liJaRejZAdLHtik4`, maintained in the single `DEFAULT_CLIENT_ID` constant in
+`oauth.mjs`. Its rotating access/refresh token responses are preserved in Pi's
+OAuth storage. There is no app-ID prompt or client-ID environment
+override. No client secret or token belongs in this file. Invalid JSON/settings
+stop authentication and report the file path. Sign in again after changing the
+app ID: credentials are bound to the issuing app, GitHub issuer, and fixed CAPI
+audience. Changes are re-read on each authentication operation.
+
+In the interactive UI, the provider's footer spells out session input/output
+tokens, cache reads/writes, context usage, model/thinking, and estimated versus
+reported cost. It retains other extensions' status lines and wraps long labels.
+**Last request pi-copilot-provider credits used** comes only from the backend's reported
+`copilot_usage.total_nano_aiu` on a completed response, using **one credit =
+1,000,000,000 nano-AIU**. Missing or interrupted usage is shown as unavailable;
+the UI does not estimate credits or claim to know your remaining balance.
+
+## Authentication and recovery
+
+- Device authorization requests `read:user` using GitHub's form device flow.
+  The GitHub access token goes directly to `https://api.githubcopilot.com` with
+  `Authorization: Bearer` and `Copilot-Integration-Id: copilot-developer-cli`.
+  There is no `/copilot_internal/v2/token` exchange.
+- Pi's OAuth storage owns persistence and the refresh lock. Pi 1.10.x renews
+  tokens with less than five minutes left. Rotating refresh tokens and their
+  expiry are stored; an omitted replacement removes the old refresh token.
+  Renewal never requires a model-list request.
+- Network failures, transient HTTP responses, and incomplete streams can be
+  repeated **only before any output event**. There are at most two retries by
+  default (three total attempts). Native SDK retries are disabled. `Retry-After`
+  seconds/dates and `retry-after-ms` are honored, with a 60-second maximum wait;
+  a longer requested wait stops without sending another request.
+  Pi's default `retry.provider.maxRetries: 0` disables native retries and does
+  not disable this provider's recovery. To explicitly disable custom recovery,
+  set `"maxRetries": 0` in `pi-copilot-provider.json` (valid range: 0–3). An explicit
+  custom limit wins over Pi's limit; otherwise a positive Pi limit is honored
+  up to three retries. The two budgets are never multiplied.
+- Once output starts, an incomplete response is a terminal error. The request
+  is never replayed automatically, and the final error contains no executable
+  tool calls. Review partial text before asking Pi to continue. Both raw SSE
+  completion and Pi's native tool/response parsers guard premature EOF.
+- Errors identify the failing stage and suggest app configuration, sign-in,
+  model, subscription, or connection actions. OAuth response bodies and native
+  exception text are never copied into user-facing errors. Terminal errors
+  avoid Pi 1.10.x's outer automatic retry classifier to prevent stacked retries.
+
+## Limits
+
+The catalog stays the installed Pi catalog; a listed model may still be denied by
+your account or the custom-app integration. No account policy is changed.
+HTTP authorization rejection requires `/login`; the provider cannot safely persist
+a forced rotation through the native streaming interface. It never rotates an
+ephemeral token on a CAPI rejection. A failed/ambiguous refresh is submitted at
+most once per process. If a refresh response was lost, sign in again before
+restarting Pi, since its preserved on-disk credential may contain the old token.
+Pi stores OAuth credentials under the `pi-copilot-provider` key in its own
+`auth.json` in the Pi agent directory; this extension does not add credential
+encryption or another credential file. Public app settings belong in
+`pi-copilot-provider.json`, separate from credential storage.
+
+Live GitHub authorization and live CAPI acceptance require your account. The
+included checks use dummy credentials and simulated HTTP responses; they do not
+prove your subscription or organization's app policy permits access.
+
+## Checks
+
+```powershell
+npm test
+npm run test:cli:self
+npm run test:cli
+```
+
+Run these commands from the checkout root. Native SDK and footer tests discover
+local and conventional global Pi installations automatically; without Pi, those
+tests are explicitly skipped. For a custom global package location, point the
+tests at its public package manifest:
+
+```powershell
+$env:PI_COPILOT_TEST_PI_PACKAGE = Join-Path (npm root -g) '@earendil-works/pi-coding-agent/package.json'
+npm test
+```
+
+Tests cover OAuth binding/rotation/cancellation/redaction, retries and waits,
+raw SSE completion, partial text/tool failures, and the actual installed Pi SDK's
+tool payload plus second-turn echo on all three chat APIs. The real CLI harness
+checks separate file-tool execution, retries, interrupted text/tool streams,
+authentication/quota errors, and access/refresh rotation across fresh Pi
+processes. See [the CLI acceptance guide](tests/cli/README.md) for the contract,
+isolation, and evidence. No real credentials, login, model probing, or service
+process are used.

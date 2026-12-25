@@ -1,0 +1,16 @@
+{
+  "name": "pi-copilot-provider",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Pi provider for direct GitHub Copilot access with custom-app OAuth",
+  "files": ["index.ts", "credits.ts", "core.mjs", "config.mjs", "oauth.mjs", "tests"],
+  "pi": { "extensions": ["./index.ts"] },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:cli": "node tests/cli/cli-smoke.mjs",
+    "test:cli:self": "node tests/cli/cli-smoke.mjs --self-test"
+  },
+  "peerDependencies": { "@earendil-works/pi-ai": "1.10.x", "@earendil-works/pi-coding-agent": "1.10.x" },
+  "engines": { "node": ">=22.19.0" }
+}
