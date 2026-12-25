@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compareCatalog, installedPi } from "../scripts/model-sync.mjs";
+import { findPiPackage, loadPi } from "../pi-package.mjs";
 import { checkLocal, evaluatePr, getPrStatus, mergePr, releasePr, isPublicPath, containsSecret, createRunner } from "../scripts/ship-pr.mjs";
 
 // Contract: inspection is credential-free with fixtures, reports exact endpoint
@@ -109,22 +110,68 @@ test("invalid catalog or exposed fixtures fail rather than yielding an empty suc
   assert.throws(() => compareCatalog({ data: [] }, { picker: [], all: [{ id: "../private" }] }), /invalid/u);
 });
 
-test("Pi peer loading honors public import-only exports, including provider wildcard exports", async () => {
-  // Contract: valid Pi ESM peer packages must load without a require export.
+test("Pi peer ranges retain the verified minimum without an upper version limit", () => {
+  // Contract: installing a stable Pi release at or above 1.10.0 must not be
+  // rejected by the extension's peer metadata because of its minor or major.
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const name of ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent"]) {
+    assert.equal(manifest.peerDependencies[name], ">=1.10.0");
+  }
+});
+
+test("Pi discovery finds the default Windows user npm install independently of Node's directory", () => {
+  // Contract: a Program Files Node install can use the separate APPDATA npm
+  // package location without reading npm configuration or credentials.
+  const directory = mkdtempSync(join(tmpdir(), "pi-windows-npm-"));
+  try {
+    const appData = join(directory, "Roaming"), manifest = join(appData, "npm", "node_modules", "@earendil-works", "pi-coding-agent", "package.json");
+    mkdirSync(join(appData, "npm", "node_modules", "@earendil-works", "pi-coding-agent"), { recursive: true });
+    writeFileSync(manifest, JSON.stringify({ version: "1.10.0" }));
+    assert.equal(findPiPackage({ platform: "win32", env: { APPDATA: appData }, modulePaths: [], execPath: join(directory, "Program Files", "nodejs", "node.exe") }), manifest);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("Pi's public main accepts relative paths and rejects absolute paths or traversal", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pi-main-"));
+  try {
+    mkdirSync(join(directory, "dist"));
+    writeFileSync(join(directory, "index.mjs"), "export const fixture = true;\n");
+    writeFileSync(join(directory, "dist", "index.mjs"), "export const fixture = true;\n");
+    const manifest = join(directory, "package.json");
+    for (const main of ["index.mjs", "dist/index.mjs", "./dist/index.mjs"]) {
+      writeFileSync(manifest, JSON.stringify({ type: "module", version: "1.10.0", main }));
+      assert.equal((await loadPi(manifest)).agent.fixture, true, main);
+    }
+    for (const main of ["../index.mjs", "/index.mjs", "C:\\index.mjs", "file:///index.mjs", "dist/../index.mjs"]) {
+      writeFileSync(manifest, JSON.stringify({ type: "module", version: "1.10.0", main }));
+      await assert.rejects(loadPi(manifest), /public import entry/u, main);
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("Pi peer loading accepts stable releases from the minimum onward through public import exports", async () => {
+  // Contract: the verified minimum and later minor/major releases must load
+  // without a require export; prereleases and older releases remain unsupported.
   const directory = mkdtempSync(join(tmpdir(), "pi-import-"));
   try {
     const ai = join(directory, "node_modules", "@earendil-works", "pi-ai");
     mkdirSync(join(ai, "dist", "providers"), { recursive: true });
-    writeFileSync(join(directory, "package.json"), JSON.stringify({ type: "module", version: "1.10.0", main: "./index.mjs" }));
     writeFileSync(join(directory, "index.mjs"), "export const fixture = true;\n");
     writeFileSync(join(ai, "package.json"), JSON.stringify({ type: "module", exports: {
       ".": { import: "./dist/index.mjs" }, "./providers/*": { import: "./dist/providers/*.mjs" },
     } }));
     writeFileSync(join(ai, "dist", "index.mjs"), "export const fixture = true;\n");
     writeFileSync(join(ai, "dist", "providers", "all.mjs"), "export const builtinProviders = () => [{ id: 'github-copilot' }];\n");
-    const loaded = await installedPi(join(directory, "package.json"));
-    assert.equal(loaded.agent.fixture, true); assert.equal(loaded.ai.fixture, true);
-    assert.equal(loaded.native.id, "github-copilot");
+    for (const version of ["1.10.0", "1.11.0", "1.99.1", "2.0.0", "10.2.3", "2.0.0+build.1"]) {
+      writeFileSync(join(directory, "package.json"), JSON.stringify({ type: "module", version, main: "./index.mjs" }));
+      const loaded = await installedPi(join(directory, "package.json"));
+      assert.equal(loaded.agent.fixture, true, version); assert.equal(loaded.ai.fixture, true, version);
+      assert.equal(loaded.native.id, "github-copilot", version);
+    }
+    for (const version of ["0.99.0", "1.9.99", "1.10.0-rc.1", "2.0.0-rc.1", "invalid", "1.10.x", "1.10.0junk"]) {
+      writeFileSync(join(directory, "package.json"), JSON.stringify({ type: "module", version, main: "./index.mjs" }));
+      await assert.rejects(installedPi(join(directory, "package.json")), /requires Pi >=1\.10\.0/u, version);
+    }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -158,7 +205,7 @@ test("only standard agent instructions and the two intended skills are public", 
 });
 
 test("repository ignore rules expose standard entry points and keep unknown files and settings private", () => {
-  const publicPaths = ["AGENTS.md", ".agents/skills/copilot-model-sync/SKILL.md", ".agents/skills/ship-pr/SKILL.md"];
+  const publicPaths = ["AGENTS.md", "auth.mjs", "pi-package.mjs", "tests/auth.test.mjs", ".agents/skills/copilot-model-sync/SKILL.md", ".agents/skills/ship-pr/SKILL.md"];
   const privatePaths = ["CLAUDE.md", ".claude/skills/copilot-model-sync/SKILL.md", ".claude/skills/ship-pr/SKILL.md",
     ".claude/settings.local.json", ".agents/settings.json", ".agents/skills/unknown/SKILL.md",
     ".agents/skills/ship-pr/settings.json", ".agents/skills/ship-pr/unknown.md", "unknown.md"];

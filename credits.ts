@@ -155,7 +155,7 @@ export function installCreditsUi(pi: ExtensionAPI): () => void {
         return {
           invalidate() {},
           render(width) {
-            // Pi 1.10's native default is enabled when compaction.enabled is absent.
+            // Pi's native default is enabled when compaction.enabled is absent.
             return renderCreditsFooter(current!, footer, theme, width, lastUsage, pi.getSettings().compaction?.enabled ?? true);
           },
           dispose() { unsubscribe(); requestRender = undefined; },

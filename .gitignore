@@ -16,6 +16,8 @@
 !/catalog.mjs
 !/config.mjs
 !/oauth.mjs
+!/auth.mjs
+!/pi-package.mjs
 !/tests/
 /tests/*
 !/tests/core.test.mjs
@@ -23,9 +25,9 @@
 !/tests/maintenance.test.mjs
 !/tests/config.test.mjs
 !/tests/oauth.test.mjs
+!/tests/auth.test.mjs
 !/tests/native.test.mjs
 !/tests/credits.test.mjs
-!/tests/pi-package.mjs
 !/tests/cli/
 /tests/cli/*
 !/tests/cli/README.md

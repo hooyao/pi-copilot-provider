@@ -11,6 +11,8 @@ This is a standalone Pi extension for direct GitHub Copilot access. Pi owns
 native model transports, tool execution, credential storage and refresh locks,
 and model-catalog storage. Reuse its public APIs; do not copy Pi internals or
 introduce a bridge, proxy process, or a second credential store.
+Standalone authentication uses Pi's public ModelRuntime and native credential
+store. Never intercept Pi commands or modify the installed Pi, PATH, or shell profile.
 
 Custom-app credentials are bound to their public OAuth app, GitHub issuer, and
 fixed Copilot origin. Never send them to redirects or other audiences. Public

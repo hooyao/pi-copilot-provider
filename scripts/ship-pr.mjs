@@ -4,9 +4,9 @@ import { pathToFileURL } from "node:url";
 
 export const REPOSITORY = "hooyao/pi-copilot-provider";
 const publicPaths = new Set([".gitignore", "README.md", "AGENTS.md", "LICENSE", "package.json", "package-lock.json",
-  "index.ts", "credits.ts", "core.mjs", "catalog.mjs", "config.mjs", "oauth.mjs", "scripts/model-sync.mjs", "scripts/ship-pr.mjs",
+  "index.ts", "credits.ts", "core.mjs", "catalog.mjs", "config.mjs", "oauth.mjs", "auth.mjs", "pi-package.mjs", "scripts/model-sync.mjs", "scripts/ship-pr.mjs",
   "tests/core.test.mjs", "tests/catalog.test.mjs", "tests/maintenance.test.mjs", "tests/config.test.mjs", "tests/oauth.test.mjs",
-  "tests/native.test.mjs", "tests/credits.test.mjs", "tests/pi-package.mjs", "tests/cli/README.md", "tests/cli/cli-smoke.mjs", "tests/cli/stub-fetch.mjs",
+  "tests/native.test.mjs", "tests/credits.test.mjs", "tests/auth.test.mjs", "tests/cli/README.md", "tests/cli/cli-smoke.mjs", "tests/cli/stub-fetch.mjs",
   ".agents/skills/copilot-model-sync/SKILL.md", ".agents/skills/ship-pr/SKILL.md"]);
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const shaPattern = /^[a-f\d]{40}$/u;

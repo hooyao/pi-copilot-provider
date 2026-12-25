@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { makeProvider } from "../core.mjs";
 import { createRequire } from "node:module";
-import { findPiPackage } from "./pi-package.mjs";
+import { findPiPackage } from "../pi-package.mjs";
 import { parseCatalog } from "../catalog.mjs";
 
 // Contract: actual installed Pi SDK decodes tools and text with native metadata,

@@ -131,7 +131,7 @@ function emptyMessage(model) {
 
 /** Reuse installed Pi transports and catalog; only identity/auth/recovery changes. */
 export function makeProvider(native, createStream, deps = {}) {
-  if (!native || native.id !== "github-copilot") throw new Error("Pi 1.10.x GitHub pi-copilot-provider is required.");
+  if (!native || native.id !== "github-copilot") throw new Error("Pi's native GitHub Copilot provider is required.");
   const remapModel = model => ({ ...model, provider: PROVIDER_ID, baseUrl: CAPI_BASE_URL });
   const nativeModel = model => ({ ...model, provider: "github-copilot", baseUrl: CAPI_BASE_URL });
   function retryBudget(options) {
@@ -140,7 +140,7 @@ export function makeProvider(native, createStream, deps = {}) {
       if (!Number.isInteger(configured) || configured < 0 || configured > 3) throw new Error("pi-copilot-provider custom maxRetries must be an integer from zero to three.");
       return configured;
     }
-    // Pi 1.10.x injects zero by default to disable native SDK retries. This
+    // Pi injects zero by default to disable native SDK retries. This
     // provider owns recovery, so its explicit opt-out lives in custom config.
     return Number.isInteger(options.maxRetries) && options.maxRetries > 0 ? Math.min(options.maxRetries, 3) : DEFAULT_RETRIES;
   }
